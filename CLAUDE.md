@@ -250,7 +250,9 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
   telas de toque. Nomes longos (cadernos, capítulos, polaroids, fichas)
   quebram com hífen (`hyphens: auto`, html lang pt-BR), nunca no meio da
   palavra sem aviso. `.h-titulo`/`.h-sinopse` com `min-height: 0` (o
-  base.css dá 90px às caixas de texto) e medidos de novo ao aparecer.
+  base.css dá 90px às caixas de texto) e medidos de novo ao aparecer
+  (história e personagem; `fit()` não mede caixa escondida — media 0 e o
+  "Sobre" do personagem sumia).
 - Entrada: botão "Go to workspace" (`#btn-escritorio`, só na sala).
   `js/office/office.js`: `enterOffice()`,
   `leaveOffice()`; o roteador de `main.js` só delega `#/escritorio` e

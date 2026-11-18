@@ -95,10 +95,21 @@ export function createCharacterPage(root, { onBack, onDeleted }) {
     removeMessage: "O link do Spotify deste personagem será apagado (a playlist continua existindo no Spotify).",
   });
 
+  // Nome e "Sobre" crescem com o texto. Escondidos, medem 0: aí não mexe
+  // (senão a caixa ficava com altura zero e o "Sobre" sumia).
   function fit(field) {
+    if (!field.offsetParent) return;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
   }
+
+  // Medem de novo quando a página aparece e quando a janela muda de largura.
+  const refit = () => {
+    if (root.hidden || !characterId) return;
+    fit(nameInput);
+    fit(about);
+  };
+  window.addEventListener("resize", refit);
 
   // ---------- Capa ----------
 
@@ -336,6 +347,7 @@ export function createCharacterPage(root, { onBack, onDeleted }) {
       db.loadChapters(sId).then(() => characterId === cId && quotes.render()).catch(() => {});
     }
     render();
+    requestAnimationFrame(refit);
     return true;
   }
 
