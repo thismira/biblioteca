@@ -569,8 +569,9 @@ Publicado em **https://thismira.github.io/biblioteca/** (repositório público
 `thismira/biblioteca`, GitHub Pages servindo a raiz da branch `main`).
 Atualizar = `git push` (o Pages republica em ~1 min). **Sempre perguntar ao
 dono antes de dar push** — o site está no ar. O push usa a CLI oficial `gh`
-(login já feito, token no Keychain): baixada em pasta temporária; se sumir,
-baixar de github.com/cli/cli/releases (conferir o checksum) e usar
+(login já feito, token no Keychain), guardada em `~/.local/bin/gh`
+(v2.103.3, desde 2026-11-17 — antes ficava em pasta temporária e sumia); se
+sumir, baixar de github.com/cli/cli/releases (conferir o checksum) e usar
 `git -c credential.helper= -c "credential.helper=!<gh> auth git-credential" push`.
 Commits usam o e-mail noreply do GitHub (configurado no repositório; o
 e-mail pessoal foi tirado do histórico antes de publicar). Domínio próprio
