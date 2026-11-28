@@ -3,11 +3,14 @@
 // cenas à esquerda.
 //
 // - Texto com `contenteditable` (sem bibliotecas) + `execCommand`.
-// - Fonte, espaçamento e estilo dos parágrafos valem para o TEXTO TODO e
-//   ficam guardados na história (`story.layout`, db.storyLayout): todos os
+// - Fonte e estilo dos parágrafos valem para o TEXTO TODO e ficam
+//   guardados na história (`story.layout`, db.storyLayout): todos os
 //   capítulos dela usam o mesmo visual. O TAMANHO da letra muda só o trecho
 //   selecionado (pedido do dono): vira <span style="font-size:Npt"> no
 //   texto; `layout.size` é só o tamanho de quem não tem tamanho próprio.
+//   O ESPAÇAMENTO (menu como o do Docs) muda só os parágrafos selecionados:
+//   line-height / margin-top / margin-bottom no próprio parágrafo;
+//   `layout.spacing` é só o padrão de quem não tem espaçamento próprio.
 // - Páginas: a folha tem fundo de páginas A4; um parágrafo que não cabe no
 //   fim da página passa inteiro para a próxima (regras `nth-child` num
 //   <style> próprio — o texto dela nunca é alterado para isso).
@@ -58,6 +61,7 @@ const ICONS = {
   undo: icon(`<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`),
   redo: icon(`<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`),
   left: icon(`<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>`),
+  spacing: icon(`<path d="M11 6h9M11 12h9M11 18h9"/><path d="M5 4v16M2.5 6.5 5 4l2.5 2.5M2.5 17.5 5 20l2.5-2.5"/>`),
   center: icon(`<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>`),
   right: icon(`<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>`),
   justify: icon(`<path d="M4 6h16M4 10h16M4 14h16M4 18h16"/>`),
@@ -106,9 +110,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
         <button type="button" data-cmd="justifyRight" aria-label="Alinhar à direita" title="Alinhar à direita">${ICONS.right}</button>
         <button type="button" data-cmd="justifyFull" aria-label="Justificar" title="Justificar">${ICONS.justify}</button>
         <span class="ed-div"></span>
-        <select data-ctl="espaco" aria-label="Espaçamento entre linhas (texto todo)" title="Espaçamento entre linhas">
-          ${SPACINGS.map(([v, t]) => option(v, `Espaço ${t}`)).join("")}
-        </select>
+        <button type="button" data-acao="espaco" class="ed-bt-espaco" aria-haspopup="menu" aria-expanded="false" aria-label="Espaçamento entre linhas e parágrafos" title="Espaçamento entre linhas e parágrafos">${ICONS.spacing}<span aria-hidden="true">▾</span></button>
         <select data-ctl="paragrafos" aria-label="Estilo dos parágrafos (texto todo)" title="Estilo dos parágrafos">
           ${option("livro", "Parágrafos: livro")}${option("docs", "Parágrafos: Docs")}
         </select>
@@ -135,6 +137,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
       </div>
     </div>
     <footer class="ed-rodape"><span class="ed-pagina"></span><span class="ed-contagem"></span></footer>
+    <div class="ed-menu" role="menu" aria-label="Espaçamento" hidden></div>
     <div class="ed-balao" role="toolbar" aria-label="Guardar o trecho selecionado" hidden>
       <button type="button" data-guardar="quote">⭐ Best quote</button>
       <button type="button" data-guardar="personagem">Dar a um personagem</button>
@@ -178,7 +181,6 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     text.classList.toggle("paragrafos-docs", l.paragraphs === "docs");
     $('[data-ctl="fonte"]').value = l.font;
     showSize();
-    $('[data-ctl="espaco"]').value = String(l.spacing);
     $('[data-ctl="paragrafos"]').value = l.paragraphs;
     refreshSoon();
   }
@@ -355,7 +357,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
 
   function fill(chapter, html) {
     base = chapter;
-    text.innerHTML = sanitizeHtml(html, { sizes: true }) || EMPTY;
+    text.innerHTML = sanitizeHtml(html, { editorStyles: true }) || EMPTY;
     markEmpty();
     titleInput.value = chapter.title;
     words = countWords(text.innerText);
@@ -478,7 +480,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
   // ---------- Salvar ----------
 
   function currentDraft() {
-    const html = sanitizeElement(text, { sizes: true });
+    const html = sanitizeElement(text, { editorStyles: true });
     return { storyId, html, title: titleInput.value.trim() || base.title, words: countWords(text.innerText) };
   }
 
@@ -692,7 +694,6 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     if (ctl === "estilo") runCommand("formatBlock", event.target.value);
     else if (ctl === "fonte") setLayout({ font: event.target.value });
     else if (ctl === "tamanho") applySize(Number(event.target.value));
-    else if (ctl === "espaco") setLayout({ spacing: Number(event.target.value) });
     else if (ctl === "paragrafos") setLayout({ paragraphs: event.target.value });
     if (ctl !== "estilo" && ctl !== "tamanho") backToText();
   });
@@ -770,6 +771,183 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     const current = sizeAtCursor();
     const next = dir > 0 ? SIZES.find((s) => s > current) : [...SIZES].reverse().find((s) => s < current);
     if (next) applySize(next);
+  }
+
+  // ---------- Espaçamento: só nos parágrafos selecionados (menu do Docs) ----------
+  // Entre linhas = line-height do parágrafo; espaço antes/depois =
+  // margin-top/margin-bottom em pt. O navegador não põe isso no "desfazer":
+  // para voltar, ela escolhe o espaçamento anterior no menu.
+
+  const spacingMenu = $(".ed-menu");
+  const spacingButton = $(".ed-bt-espaco");
+  const PARAGRAPH_GAP = 10; // pt de "Adicionar espaço antes/depois" (como no Docs)
+  const ptOf = (px) => Math.round(parseFloat(px) * 0.75 * 2) / 2;
+  const sameLine = (a, b) => Math.abs(a - b) < 0.001;
+  const decimal = (n) => String(n).replace(".", ",");
+
+  // Parágrafos (p, título de cena, item de lista) tocados pela seleção.
+  // Seleção que termina no comecinho do parágrafo seguinte não o conta.
+  function selectedBlocks() {
+    const sel = getSelection();
+    if (!sel.rangeCount || !text.contains(sel.anchorNode)) return [];
+    const range = sel.getRangeAt(0);
+    const all = [...text.querySelectorAll(":scope > p, :scope > h3, :scope > ul > li, :scope > ol > li")];
+    return all.filter((block) => {
+      if (!range.intersectsNode(block)) return false;
+      if (range.collapsed || block.contains(range.startContainer) || !block.contains(range.endContainer)) return true;
+      const before = document.createRange();
+      before.setStart(block, 0);
+      before.setEnd(range.endContainer, range.endOffset);
+      return before.toString() !== "";
+    });
+  }
+
+  // Espaçamento do primeiro parágrafo selecionado (para o ✓ e os rótulos).
+  function currentSpacing(blocks = selectedBlocks()) {
+    const b = blocks[0];
+    if (!b) return { line: layout().spacing, before: 0, after: 0 };
+    const cs = getComputedStyle(b);
+    return {
+      line: b.style.lineHeight ? Number(b.style.lineHeight) : layout().spacing,
+      before: ptOf(cs.marginTop),
+      after: ptOf(cs.marginBottom),
+    };
+  }
+
+  function applySpacing(changes, blocks = selectedBlocks()) {
+    if (text.contentEditable !== "true" || !blocks.length) return;
+    for (const b of blocks) {
+      if (changes.line != null) b.style.lineHeight = String(changes.line);
+      if (changes.before != null) b.style.marginTop = `${changes.before}pt`;
+      if (changes.after != null) b.style.marginBottom = `${changes.after}pt`;
+    }
+    text.dispatchEvent(new Event("input")); // salva, mede as páginas de novo
+  }
+
+  function renderSpacingMenu() {
+    const cur = currentSpacing();
+    const custom = !SPACINGS.some(([v]) => sameLine(cur.line, Number(v)));
+    spacingMenu.innerHTML = `
+      ${SPACINGS.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${sameLine(cur.line, Number(v))}" data-espaco="linha" data-valor="${v}">${t}</button>`).join("")}
+      <button type="button" role="menuitemradio" aria-checked="${custom}" data-espaco="personalizado">Personalizado…${custom ? ` <small>${decimal(cur.line)}</small>` : ""}</button>
+      <hr>
+      <button type="button" role="menuitem" data-espaco="antes">${cur.before > 0 ? "Remover espaço antes do parágrafo" : "Adicionar espaço antes do parágrafo"}</button>
+      <button type="button" role="menuitem" data-espaco="depois">${cur.after > 0 ? "Remover espaço depois do parágrafo" : "Adicionar espaço depois do parágrafo"}</button>`;
+  }
+
+  function openSpacingMenu() {
+    backToText();
+    renderSpacingMenu();
+    spacingMenu.hidden = false;
+    spacingButton.setAttribute("aria-expanded", "true");
+    const r = spacingButton.getBoundingClientRect();
+    const w = spacingMenu.offsetWidth;
+    spacingMenu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+    spacingMenu.style.top = `${r.bottom + 6}px`;
+  }
+
+  function closeSpacingMenu(focusButton = false) {
+    if (spacingMenu.hidden) return;
+    spacingMenu.hidden = true;
+    spacingButton.setAttribute("aria-expanded", "false");
+    if (focusButton) spacingButton.focus();
+  }
+
+  function toggleSpacingMenu() {
+    if (spacingMenu.hidden) openSpacingMenu();
+    else closeSpacingMenu();
+  }
+
+  // Escolher no menu não tira a seleção do texto.
+  spacingMenu.addEventListener("pointerdown", (e) => e.preventDefault());
+  spacingMenu.addEventListener("click", async (event) => {
+    const item = event.target.closest("[data-espaco]");
+    if (!item) return;
+    backToText();
+    const blocks = selectedBlocks();
+    const cur = currentSpacing(blocks);
+    closeSpacingMenu();
+    const kind = item.dataset.espaco;
+    if (kind === "linha") applySpacing({ line: Number(item.dataset.valor) }, blocks);
+    else if (kind === "antes") applySpacing({ before: cur.before > 0 ? 0 : PARAGRAPH_GAP }, blocks);
+    else if (kind === "depois") applySpacing({ after: cur.after > 0 ? 0 : PARAGRAPH_GAP }, blocks);
+    else if (kind === "personalizado") {
+      const sel = getSelection();
+      const saved = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+      const chosen = await customSpacingDialog(cur);
+      if (chosen) applySpacing(chosen, blocks);
+      // a janela tirou o foco: a seleção volta para onde estava (depois que
+      // o navegador devolve o foco ao texto, senão ele põe o cursor no começo)
+      text.focus({ preventScroll: true });
+      setTimeout(() => {
+        if (!saved || !text.contains(saved.startContainer)) return;
+        sel.removeAllRanges();
+        sel.addRange(saved);
+      });
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!spacingMenu.hidden && !spacingMenu.contains(event.target) && !spacingButton.contains(event.target)) closeSpacingMenu();
+  });
+  window.addEventListener("resize", () => closeSpacingMenu());
+
+  // "Personalizado…": entre linhas e espaço antes/depois do parágrafo (pt).
+  function customSpacingDialog(cur) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "janela-confirmar";
+      dialog.innerHTML = `
+        <form class="janela ed-janela-espaco">
+          <h2>Espaçamento personalizado</h2>
+          <div class="campo">
+            <label for="esp-linha">Entre linhas</label>
+            <input id="esp-linha" inputmode="decimal" autocomplete="off" placeholder="ex.: 1,25">
+          </div>
+          <div class="ed-esp-par">
+            <div class="campo">
+              <label for="esp-antes">Antes do parágrafo (pt)</label>
+              <input id="esp-antes" inputmode="decimal" autocomplete="off">
+            </div>
+            <div class="campo">
+              <label for="esp-depois">Depois do parágrafo (pt)</label>
+              <input id="esp-depois" inputmode="decimal" autocomplete="off">
+            </div>
+          </div>
+          <p class="pergunta-erro" aria-live="polite"></p>
+          <div class="acoes">
+            <button class="botao secundario" type="button" data-acao="cancelar">Cancelar</button>
+            <button class="botao" type="submit">Aplicar</button>
+          </div>
+        </form>`;
+      const [line, before, after] = ["#esp-linha", "#esp-antes", "#esp-depois"].map((q) => dialog.querySelector(q));
+      line.value = decimal(cur.line);
+      before.value = decimal(cur.before);
+      after.value = decimal(cur.after);
+      const error = dialog.querySelector(".pergunta-erro");
+      const num = (input) => Number(input.value.trim().replace(",", "."));
+      let answer = null;
+      dialog.querySelector("form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const l = num(line), b = num(before), a = num(after);
+        const problem =
+          !(l >= 0.5 && l <= 4) ? "Entre linhas: escreva um número de 0,5 a 4." :
+          !(b >= 0 && b <= 96) || !(a >= 0 && a <= 96) ? "Antes e depois: escreva um número de 0 a 96." : "";
+        if (problem || !line.value.trim() || !before.value.trim() || !after.value.trim()) {
+          error.textContent = problem || "Preencha os três campos.";
+          return;
+        }
+        answer = { line: Math.round(l * 100) / 100, before: Math.round(b * 2) / 2, after: Math.round(a * 2) / 2 };
+        dialog.close();
+      });
+      dialog.querySelector('[data-acao="cancelar"]').addEventListener("click", () => dialog.close());
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        resolve(answer);
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      line.select();
+    });
   }
 
   // ---------- Guardar um trecho (balão sobre a seleção) ----------
@@ -864,6 +1042,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     else if (el.dataset.cena) goToScene(Number(el.dataset.cena));
     else if (el.dataset.capitulo) onOpenChapter(storyId, el.dataset.capitulo, { replace: true });
     else if (el.dataset.acao === "voltar") onBack();
+    else if (el.dataset.acao === "espaco") toggleSpacingMenu();
     else if (el.dataset.acao === "sumario") setOutline(root.classList.contains("sem-sumario"));
     else if (el.dataset.acao === "foco") setFocusMode(!root.classList.contains("foco"));
   });
@@ -873,6 +1052,8 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     if (mod && event.key.toLowerCase() === "s") {
       event.preventDefault(); // ⌘S salva na hora (em vez de "salvar página")
       save();
+    } else if (event.key === "Escape" && !spacingMenu.hidden) {
+      closeSpacingMenu(true);
     } else if (event.key === "Escape" && root.classList.contains("foco")) {
       setFocusMode(false);
     }

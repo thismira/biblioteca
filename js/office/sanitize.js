@@ -5,9 +5,11 @@
 //   <ul>/<ol> com <li> (listas, um nível só)
 //   <strong> negrito · <em> itálico · <u> sublinhado · <s> riscado · <br>
 //   alinhamento do parágrafo: style="text-align:left|center|right|justify"
-//   tamanho de um trecho: <span style="font-size:Npt"> — SÓ com
-//   { sizes: true } (o texto do próprio editor, ao abrir e ao salvar). No
-//   que é colado o tamanho some, senão o texto viria preso nos 11 pt do Docs.
+//   SÓ com { editorStyles: true } (o texto do próprio editor, ao abrir e
+//   ao salvar): tamanho de um trecho <span style="font-size:Npt"> e
+//   espaçamento do parágrafo style="line-height:N; margin-top:Npt;
+//   margin-bottom:Npt". No que é colado isso some, senão o texto viria preso
+//   nos 11 pt e no espaçamento do Docs.
 // Cores, fontes, links, imagens e qualquer código somem (a fonte vale para o
 // texto todo, nas configurações da história). O texto é sempre "escapado",
 // então nada colado vira HTML de verdade.
@@ -32,13 +34,14 @@ const SEPARATOR = /^\s*(?:(?:[*✦•~#⁂]\s*){1,5}|[-–—]{3,})\s*$/;
 const FORMATS = [["bold", "strong"], ["italic", "em"], ["underline", "u"], ["strike", "s"]];
 const PLAIN = { bold: false, italic: false, underline: false, strike: false, size: null };
 const MIN_PT = 6, MAX_PT = 96;
+const SPACED = new Set(["P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6"]);
 
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Formatação pelo nome da tag e pelo estilo. O Google Docs usa
 // <span style="font-weight:700; font-style:italic; text-decoration:underline">
 // e embrulha tudo num <b style="font-weight:normal">, que NÃO é negrito.
-function formatOf(el, format, sizes) {
+function formatOf(el, format, editorStyles) {
   let { bold, italic, underline, strike, size } = format;
   const tag = el.tagName;
   if (tag === "B" || tag === "STRONG") bold = true;
@@ -57,12 +60,31 @@ function formatOf(el, format, sizes) {
     strike = deco.includes("line-through");
   }
   // tamanho em pt (ou px → pt), arredondado de meio em meio ponto
-  const fontSize = sizes && style.match(/font-size\s*:\s*([\d.]+)\s*(pt|px)/i);
+  const fontSize = editorStyles && style.match(/font-size\s*:\s*([\d.]+)\s*(pt|px)/i);
   if (fontSize) {
     const pt = Number(fontSize[1]) * (fontSize[2].toLowerCase() === "px" ? 0.75 : 1);
     if (pt >= MIN_PT && pt <= MAX_PT) size = Math.round(pt * 2) / 2;
   }
   return { bold, italic, underline, strike, size };
+}
+
+// Espaçamento do parágrafo: entre linhas (0,5–4) e antes/depois (0–96 pt).
+function spacingOf(el) {
+  if (!SPACED.has(el.tagName)) return null;
+  const style = el.getAttribute("style") || "";
+  const out = {};
+  const line = style.match(/line-height\s*:\s*([\d.]+)\s*(%?)/i);
+  if (line) {
+    const value = Number(line[1]) / (line[2] ? 100 : 1);
+    if (value >= 0.5 && value <= 4) out.line = Math.round(value * 100) / 100;
+  }
+  for (const [key, prop] of [["before", "margin-top"], ["after", "margin-bottom"]]) {
+    const m = style.match(new RegExp(`${prop}\\s*:\\s*([\\d.]+)\\s*(pt|px)`, "i"));
+    if (!m) continue;
+    const pt = Number(m[1]) * (m[2].toLowerCase() === "px" ? 0.75 : 1);
+    if (pt >= 0 && pt <= MAX_PT) out[key] = Math.round(pt * 2) / 2;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 function alignOf(el) {
@@ -73,12 +95,12 @@ function alignOf(el) {
 
 // Monta a lista de blocos:
 // { type: "p" | "h3" | "li" | "hr", align, list: "ul" | "ol", parts: [{ text, bold, … } | { br: true }] }
-function collect(rootNode, sizes = false) {
+function collect(rootNode, editorStyles = false) {
   const blocks = [];
   let current = null;
 
   const start = (type, ctx) => {
-    current = { type, align: ctx.align, list: ctx.list, parts: [] };
+    current = { type, align: ctx.align, list: ctx.list, spacing: ctx.spacing, parts: [] };
     blocks.push(current);
   };
   const end = () => (current = null);
@@ -112,19 +134,21 @@ function collect(rootNode, sizes = false) {
       return;
     }
     // (a caixa em si — ex.: o editor — não conta, só o que está dentro dela)
-    const format = node.nodeType === Node.ELEMENT_NODE && node !== rootNode ? formatOf(node, ctx.format, sizes) : ctx.format;
+    const own = node.nodeType === Node.ELEMENT_NODE && node !== rootNode;
+    const format = own ? formatOf(node, ctx.format, editorStyles) : ctx.format;
     const align = alignOf(node) || ctx.align;
+    const spacing = (editorStyles && own && spacingOf(node)) || null;
 
     if (tag === "UL" || tag === "OL") {
       // Listas dentro de listas ficam num nível só.
       end();
-      children(node, { format, inBlock: false, align: null, list: tag === "OL" ? "ol" : "ul", li: false });
+      children(node, { format, inBlock: false, align: null, spacing: null, list: tag === "OL" ? "ol" : "ul", li: false });
       end();
       return;
     }
     if (tag === "LI") {
       end();
-      const c = { format, inBlock: true, align, list: ctx.list || "ul", li: true };
+      const c = { format, inBlock: true, align, spacing, list: ctx.list || "ul", li: true };
       start("li", c);
       children(node, c);
       end();
@@ -138,7 +162,7 @@ function collect(rootNode, sizes = false) {
     }
     if (HEADINGS.has(tag)) {
       end();
-      const c = { format, inBlock: true, align, list: null, li: false };
+      const c = { format, inBlock: true, align, spacing, list: null, li: false };
       start("h3", c);
       children(node, c);
       end();
@@ -146,14 +170,14 @@ function collect(rootNode, sizes = false) {
     }
     if (BLOCKS.has(tag)) {
       end();
-      children(node, { format, inBlock: true, align, list: null, li: false });
+      children(node, { format, inBlock: true, align, spacing: spacing || ctx.spacing, list: null, li: false });
       end();
       return;
     }
     children(node, { ...ctx, format });
   }
 
-  walk(rootNode, { format: PLAIN, inBlock: false, align: null, list: null, li: false });
+  walk(rootNode, { format: PLAIN, inBlock: false, align: null, spacing: null, list: null, li: false });
   return blocks;
 }
 
@@ -218,7 +242,12 @@ function blocksToHtml(blocks) {
       addHr();
       continue;
     }
-    const attr = block.align ? ` style="text-align:${block.align}"` : "";
+    const styles = [];
+    if (block.align) styles.push(`text-align:${block.align}`);
+    if (block.spacing?.line != null) styles.push(`line-height:${block.spacing.line}`);
+    if (block.spacing?.before != null) styles.push(`margin-top:${block.spacing.before}pt`);
+    if (block.spacing?.after != null) styles.push(`margin-bottom:${block.spacing.after}pt`);
+    const attr = styles.length ? ` style="${styles.join(";")}"` : "";
     if (block.type === "li") {
       if (openList !== block.list) {
         closeList();
@@ -236,17 +265,17 @@ function blocksToHtml(blocks) {
 }
 
 // HTML qualquer → HTML limpo da história.
-// { sizes: true } mantém o tamanho dos trechos (texto do próprio editor).
-export function sanitizeHtml(dirty, { sizes = false } = {}) {
+// { editorStyles: true } mantém tamanhos e espaçamentos (texto do editor).
+export function sanitizeHtml(dirty, { editorStyles = false } = {}) {
   if (!dirty) return "";
   const doc = new DOMParser().parseFromString(dirty, "text/html");
-  return blocksToHtml(collect(doc.body, sizes));
+  return blocksToHtml(collect(doc.body, editorStyles));
 }
 
 // Um elemento da página (ex.: o próprio editor) → HTML limpo.
 // (A fonte e o tamanho padrão ficam em variáveis CSS, que não contam.)
-export function sanitizeElement(el, { sizes = false } = {}) {
-  return blocksToHtml(collect(el, sizes));
+export function sanitizeElement(el, { editorStyles = false } = {}) {
+  return blocksToHtml(collect(el, editorStyles));
 }
 
 // Texto puro (colado sem formatação): cada linha vira um parágrafo.

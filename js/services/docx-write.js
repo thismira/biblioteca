@@ -112,12 +112,27 @@ function runs(node, format = {}) {
   return out;
 }
 
-// (a ordem dentro de w:pPr importa para o Word: pStyle, pageBreakBefore, numPr, ind, jc)
-const paragraph = (content, { style, align, numId, pageBreak } = {}) => {
+// Espaçamento escolhido num parágrafo (sanitize.js): line-height e
+// margin-top/bottom em pt → w:spacing (antes/depois em 20 avos de ponto,
+// entre linhas em 240 avos).
+function spacingXml(el) {
+  const st = el.style;
+  const pt = (v) => Number(v?.match(/^([\d.]+)pt$/)?.[1]);
+  const attrs = [];
+  if (!Number.isNaN(pt(st.marginTop))) attrs.push(`w:before="${Math.round(pt(st.marginTop) * 20)}"`);
+  if (!Number.isNaN(pt(st.marginBottom))) attrs.push(`w:after="${Math.round(pt(st.marginBottom) * 20)}"`);
+  const line = Number(st.lineHeight);
+  if (st.lineHeight && line > 0) attrs.push(`w:line="${Math.round(line * 240)}" w:lineRule="auto"`);
+  return attrs.length ? `<w:spacing ${attrs.join(" ")}/>` : null;
+}
+
+// (a ordem dentro de w:pPr importa para o Word: pStyle, pageBreakBefore, numPr, spacing, ind, jc)
+const paragraph = (content, { style, align, numId, pageBreak, spacing } = {}) => {
   const pPr = [
     style && `<w:pStyle w:val="${style}"/>`,
     pageBreak && "<w:pageBreakBefore/>",
     numId && `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`,
+    spacing,
     numId && `<w:ind w:left="720" w:hanging="360"/>`,
     align && JC[align] && `<w:jc w:val="${JC[align]}"/>`,
   ].filter(Boolean).join("");
@@ -135,17 +150,17 @@ function chapterBody(html, numbering) {
   for (const el of doc.body.children) {
     const tag = el.tagName;
     if (tag === "H3") {
-      out += paragraph(runs(el), { style: "Cena", align: alignOf(el) });
+      out += paragraph(runs(el), { style: "Cena", align: alignOf(el), spacing: spacingXml(el) });
       first = true;
     } else if (tag === "HR") {
       out += paragraph(textRun("✦   ✦   ✦"), { style: "Separador" });
       first = true;
     } else if (tag === "UL" || tag === "OL") {
       const numId = tag === "UL" ? 1 : numbering.newOrdered();
-      for (const li of el.children) out += paragraph(runs(li), { numId, align: alignOf(li) });
+      for (const li of el.children) out += paragraph(runs(li), { numId, align: alignOf(li), spacing: spacingXml(li) });
       first = true;
     } else {
-      out += paragraph(runs(el), { style: first ? "PrimeiroParagrafo" : null, align: alignOf(el) });
+      out += paragraph(runs(el), { style: first ? "PrimeiroParagrafo" : null, align: alignOf(el), spacing: spacingXml(el) });
       first = false;
     }
   }

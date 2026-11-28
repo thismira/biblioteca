@@ -332,7 +332,7 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
   ≥ 1260px; pula direto, sem rolagem suave); rodapé "Página X de Y ·
   palavras · na história · hoje". `contenteditable` + `execCommand`.
   Modo foco (Esc sai). Anterior/próximo capítulo depois da última página.
-- **Fonte, espaçamento e estilo de parágrafo valem para o texto todo**
+- **Fonte e estilo de parágrafo valem para o texto todo**
   (escolha do dono) e ficam na história: `story.layout`
   (`db.storyLayout()`, padrão `STORY_LAYOUT` = Lora 12 pt, 1,5, "livro").
   Aplicados como variáveis CSS no `.ed-texto`. Fontes em `FONTS`
@@ -346,6 +346,16 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
   aviso. A caixinha mostra o tamanho onde está o cursor (`showSize`, pelo
   tamanho calculado). `layout.size` virou só o tamanho padrão de quem não
   tem tamanho próprio. Exportado no Word como `w:sz` (meios pontos).
+- **Espaçamento = só os parágrafos selecionados**, com menu como o do
+  Docs (pedido do dono em 2026-11-28): botão "Espaçamento ▾" (`.ed-menu`,
+  solto fora da barra porque ela rola e cortaria) com Simples/1,15/1,5/
+  Duplo (✓ no atual), "Personalizado…" (janela: entre linhas 0,5–4 e
+  antes/depois 0–96 pt; a seleção volta depois) e Adicionar/Remover
+  espaço antes/depois (10 pt). Vira `line-height`/`margin-top`/
+  `margin-bottom` (pt) no próprio `p`/`h3`/`li` (`selectedBlocks()`:
+  seleção que termina no começo do parágrafo seguinte não o conta).
+  `layout.spacing` virou só o padrão. Não entra no ⌘Z (o navegador não
+  registra). Word: `w:spacing` (antes/depois ×20, entre linhas ×240).
 - Páginas (`paginate()`, só ≥ 900px; no celular folha contínua): A4 =
   1123px + 16px de vão, margens de 96px. Um bloco que atravessaria o pé
   da página vai inteiro para a próxima com `padding-top` por regras
@@ -377,9 +387,10 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
   `ul`/`ol` > `li` (um nível), `strong`, `em`, `u`, `s`, `br` e
   `style="text-align:…"` (left/center/right/justify) nos blocos; texto
   sempre escapado. `<span style="font-size:Npt">` (6–96 pt, px vira pt)
-  só com `{ sizes: true }` — o editor ao abrir/salvar; colar e fichas do
-  Mundo jogam o tamanho fora (o Docs põe 11 pt em tudo). O estilo da
-  própria caixa (raiz) nunca conta. Sublinhado de link colado não conta. Entende o Google Docs
+  e o espaçamento do parágrafo (`line-height` 0,5–4, `margin-top/bottom`
+  0–96 pt) só com `{ editorStyles: true }` — o editor ao abrir/salvar;
+  colar e fichas do Mundo jogam isso fora (o Docs põe 11 pt e line-height
+  em tudo). O estilo da própria caixa (raiz) nunca conta. Sublinhado de link colado não conta. Entende o Google Docs
   (`<b style="font-weight:normal">` não é negrito; formatação vem do
   `style` dos spans; `<p>` dentro de `<li>` não quebra o item); linhas "* * *", "***", "✦ ✦ ✦", "#" viram `<hr>`.
   `countWords()` conta "guarda-chuva"/"d’água" como uma palavra.
@@ -449,7 +460,7 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
   tela) e opções: quotes `chapters`, `photo`, `emptyText`, `placeholder`;
   playlist `frameTitle`, `removeMessage`. Na página do livro nada muda.
 - Testes no preview com abas em segundo plano: o navegador adia eventos
-  (`close` de dialog, teclado). Trazer a aba de teste para a frente quando
+  (`close` de dialog chegou ~3 s depois, teclado). Trazer a aba de teste para a frente quando
   o painel estiver escondido (e devolver a aba do dono no fim).
 - Abas Playlist e Best quotes da história (story-page.js): `createPlaylist`
   (`story.spotifyUrl`) e `createQuotes` com `chapters` (`story.quotes`).

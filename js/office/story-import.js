@@ -337,7 +337,7 @@ export function importFromDocs() {
         s.chapters.splice(j - 1, 2, {
           title: prev.title,
           include: prev.include || c.include,
-          html: sanitizeHtml(`${prev.html}<h3>${escape(c.title)}</h3>${c.html}`, { sizes: true }),
+          html: sanitizeHtml(`${prev.html}<h3>${escape(c.title)}</h3>${c.html}`, { editorStyles: true }),
           words: prev.words + c.words,
           snippet: prev.snippet || c.snippet,
         });
