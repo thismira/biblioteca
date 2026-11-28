@@ -3,11 +3,11 @@
 // cenas à esquerda.
 //
 // - Texto com `contenteditable` (sem bibliotecas) + `execCommand`.
-// - Fonte e estilo dos parágrafos valem para o TEXTO TODO e ficam
-//   guardados na história (`story.layout`, db.storyLayout): todos os
-//   capítulos dela usam o mesmo visual. O TAMANHO da letra muda só o trecho
-//   selecionado (pedido do dono): vira <span style="font-size:Npt"> no
-//   texto; `layout.size` é só o tamanho de quem não tem tamanho próprio.
+// - O estilo dos parágrafos (livro/Docs) vale para o TEXTO TODO e fica
+//   guardado na história (`story.layout`, db.storyLayout). A FONTE e o
+//   TAMANHO da letra mudam só o trecho selecionado (pedido do dono): viram
+//   <span style="font-family:…; font-size:Npt"> no texto; `layout.font` e
+//   `layout.size` são só o padrão de quem não tem fonte/tamanho próprios.
 //   O ESPAÇAMENTO (menu como o do Docs) muda só os parágrafos selecionados:
 //   line-height / margin-top / margin-bottom no próprio parágrafo;
 //   `layout.spacing` é só o padrão de quem não tem espaçamento próprio.
@@ -23,7 +23,7 @@
 //   daqui vira "(cópia deste aparelho)" (db.keepBothVersions).
 
 import * as db from "../data/db.js";
-import { sanitizeHtml, sanitizeElement, textToHtml, countWords } from "./sanitize.js";
+import { sanitizeHtml, sanitizeElement, textToHtml, countWords, FONTS, fontNameOf } from "./sanitize.js";
 import { alertDialog, chooseDialog, confirmDialog, toast } from "../ui/dialogs.js";
 
 const SAVE_DELAY = 1000;   // ms sem digitar para salvar
@@ -38,15 +38,7 @@ const MARGIN = 96;                 // margem de 2,54 cm (a do Google Docs)
 const CONTENT_H = PAGE_H - 2 * MARGIN;
 const pagedQuery = matchMedia("(min-width: 900px)"); // celular: folha contínua
 
-export const FONTS = {
-  "Lora": `"Lora", Georgia, serif`,
-  "EB Garamond": `"EB Garamond", Garamond, serif`,
-  "Cormorant Garamond": `"Cormorant Garamond", Garamond, serif`,
-  "Times New Roman": `"Times New Roman", Times, serif`,
-  "Georgia": `Georgia, serif`,
-  "Arial": `Arial, Helvetica, sans-serif`,
-  "Courier Prime": `"Courier Prime", "Courier New", monospace`,
-};
+export { FONTS }; // (a lista mora em sanitize.js, que precisa dela para guardar a fonte)
 const SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24];
 const SPACINGS = [["1", "Simples"], ["1.15", "1,15"], ["1.5", "1,5"], ["2", "Duplo"]];
 
@@ -90,7 +82,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
           ${option("p", "Texto normal")}${option("h3", "Título de cena")}
         </select>
         <span class="ed-div"></span>
-        <select data-ctl="fonte" aria-label="Fonte (texto todo)" title="Fonte (vale para a história toda)">
+        <select data-ctl="fonte" aria-label="Fonte (trecho selecionado)" title="Fonte (do trecho selecionado)">
           ${Object.keys(FONTS).map((f) => option(f, f)).join("")}
         </select>
         <span class="ed-div"></span>
@@ -179,7 +171,6 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     text.style.setProperty("--ed-tamanho", `${l.size}pt`);
     text.style.setProperty("--ed-linha", l.spacing);
     text.classList.toggle("paragrafos-docs", l.paragraphs === "docs");
-    $('[data-ctl="fonte"]').value = l.font;
     showSize();
     $('[data-ctl="paragrafos"]').value = l.paragraphs;
     refreshSoon();
@@ -618,12 +609,37 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
   });
 
-  // Clicar na parte vazia da página leva o cursor para o fim do texto.
+  // Clicar na parte vazia da folha (margens, espaço entre páginas) leva o
+  // cursor para a linha mais perto do clique, como no Docs. Só abaixo do
+  // fim do texto é que ele vai para o fim. (Antes ia sempre para o fim do
+  // arquivo — e um clique perto da margem mandava o espaço para lá.)
   sheet.addEventListener("pointerdown", (event) => {
     if (event.target !== sheet || text.contentEditable !== "true") return;
     event.preventDefault();
-    placeCaretAtEnd();
+    placeCaretNear(event.clientX, event.clientY);
   });
+
+  function placeCaretNear(x, y) {
+    const r = text.getBoundingClientRect();
+    const last = text.lastElementChild?.getBoundingClientRect();
+    if (!last || y > last.bottom) return placeCaretAtEnd();
+    const cx = Math.min(Math.max(x, r.left + 2), r.right - 2);
+    const cy = Math.min(Math.max(y, r.top + 2), r.bottom - 2);
+    let range = document.caretRangeFromPoint?.(cx, cy);
+    if (!range && document.caretPositionFromPoint) {
+      const pos = document.caretPositionFromPoint(cx, cy);
+      if (pos) {
+        range = document.createRange();
+        range.setStart(pos.offsetNode, pos.offset);
+      }
+    }
+    if (!range || !text.contains(range.startContainer)) return placeCaretAtEnd();
+    text.focus({ preventScroll: true });
+    range.collapse(true);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
 
   titleInput.addEventListener("input", () => {
     if (!base) return;
@@ -692,10 +708,10 @@ export function createEditor(root, { onBack, onOpenChapter }) {
   root.querySelector(".ed-ferramentas").addEventListener("change", (event) => {
     const ctl = event.target.dataset.ctl;
     if (ctl === "estilo") runCommand("formatBlock", event.target.value);
-    else if (ctl === "fonte") setLayout({ font: event.target.value });
+    else if (ctl === "fonte") applyFont(event.target.value);
     else if (ctl === "tamanho") applySize(Number(event.target.value));
     else if (ctl === "paragrafos") setLayout({ paragraphs: event.target.value });
-    if (ctl !== "estilo" && ctl !== "tamanho") backToText();
+    if (ctl !== "estilo" && ctl !== "tamanho" && ctl !== "fonte") backToText();
   });
 
   // ---------- Tamanho da letra: só no trecho selecionado ----------
@@ -714,10 +730,18 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     return Math.round(parseFloat(getComputedStyle(node).fontSize) * 0.75 * 2) / 2;
   }
 
-  // A caixinha mostra o tamanho de onde está o cursor (vazia se não for da lista).
+  // As caixinhas mostram a fonte e o tamanho de onde está o cursor
+  // (vazias se não forem da lista).
   function showSize() {
     const pt = sizeAtCursor();
     $('[data-ctl="tamanho"]').value = SIZES.includes(pt) ? String(pt) : "";
+    let node = getSelection().anchorNode;
+    if (node && text.contains(node)) {
+      if (node.nodeType !== Node.ELEMENT_NODE) node = node.parentElement;
+      $('[data-ctl="fonte"]').value = fontNameOf(getComputedStyle(node).fontFamily) || "";
+    } else {
+      $('[data-ctl="fonte"]').value = layout().font;
+    }
   }
 
   // Troca o tamanho provisório ("xxx-large" / <font size="7">) pelo de verdade.
@@ -763,6 +787,24 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     document.execCommand("fontSize", false, "7");
     document.execCommand("styleWithCSS", false, false);
     fixSizes(pt);
+    updateToolbar();
+    refreshSoon(); // as páginas mudam de tamanho
+  }
+
+  // Fonte: só no trecho selecionado (ou na palavra do cursor), como o tamanho.
+  function applyFont(name) {
+    if (text.contentEditable !== "true" || !FONTS[name]) return;
+    backToText();
+    const sel = getSelection();
+    if (!sel.rangeCount || !text.contains(sel.anchorNode)) return;
+    if (sel.isCollapsed && !selectWordAtCursor()) {
+      showSize();
+      toast("Selecione o trecho para mudar a fonte.");
+      return;
+    }
+    document.execCommand("styleWithCSS", false, true);
+    document.execCommand("fontName", false, FONTS[name]);
+    document.execCommand("styleWithCSS", false, false);
     updateToolbar();
     refreshSoon(); // as páginas mudam de tamanho
   }

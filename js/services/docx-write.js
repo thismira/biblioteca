@@ -88,14 +88,17 @@ function runs(node, format = {}) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.nodeValue.replace(/\s+/g, " ");
       if (!text) continue;
-      // (a ordem importa para o Word: b, i, strike, sz, szCs, u)
+      // (a ordem importa para o Word: rFonts, b, i, strike, sz, szCs, u)
       const half = format.pt && Math.round(format.pt * 2); // o Word conta em meios pontos
-      const rPr = [format.b && "<w:b/>", format.i && "<w:i/>", format.s && "<w:strike/>",
+      const f = format.font && esc(format.font);
+      const rPr = [f && `<w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:cs="${f}" w:eastAsia="${f}"/>`, format.b && "<w:b/>", format.i && "<w:i/>", format.s && "<w:strike/>",
         half && `<w:sz w:val="${half}"/><w:szCs w:val="${half}"/>`, format.u && `<w:u w:val="single"/>`].filter(Boolean).join("");
       out += `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}<w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
     } else if (child.nodeType === Node.ELEMENT_NODE) {
       const tag = child.tagName;
       if (tag === "BR") {
+        // o <br> do fim do parágrafo (ex.: parágrafo vazio) não vira linha a mais
+        if (child === node.lastChild && node.matches?.("p, h3, li")) continue;
         out += "<w:r><w:br/></w:r>";
         continue;
       }
@@ -106,6 +109,8 @@ function runs(node, format = {}) {
         s: format.s || tag === "S",
         // tamanho de um trecho: <span style="font-size:Npt"> (sanitize.js)
         pt: Number(child.style?.fontSize?.match(/^([\d.]+)pt$/)?.[1]) || format.pt,
+        // fonte de um trecho: o primeiro nome do font-family
+        font: (child.style?.fontFamily || "").split(",")[0].trim().replace(/^["']|["']$/g, "") || format.font,
       });
     }
   }

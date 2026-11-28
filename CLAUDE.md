@@ -332,11 +332,21 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
   ≥ 1260px; pula direto, sem rolagem suave); rodapé "Página X de Y ·
   palavras · na história · hoje". `contenteditable` + `execCommand`.
   Modo foco (Esc sai). Anterior/próximo capítulo depois da última página.
-- **Fonte e estilo de parágrafo valem para o texto todo**
-  (escolha do dono) e ficam na história: `story.layout`
-  (`db.storyLayout()`, padrão `STORY_LAYOUT` = Lora 12 pt, 1,5, "livro").
-  Aplicados como variáveis CSS no `.ed-texto`. Fontes em `FONTS`
-  (editor.js; EB Garamond e Courier Prime no link do Google Fonts).
+- **Só o estilo de parágrafo (livro/Docs) vale para o texto todo** e fica
+  na história: `story.layout` (`db.storyLayout()`, padrão `STORY_LAYOUT` =
+  Lora 12 pt, 1,5, "livro"; fonte/tamanho/espaçamento de lá viraram só o
+  PADRÃO de quem não tem o seu). Aplicados como variáveis CSS no
+  `.ed-texto`. Fontes em `FONTS` (agora em sanitize.js, que precisa dela;
+  editor.js reexporta; EB Garamond e Courier Prime no link do Google Fonts).
+- **Fonte = só o trecho selecionado** (pedido do dono em 2026-11-28, igual
+  ao tamanho): `applyFont()` usa o comando `fontName` com `styleWithCSS`
+  (vira `<span style="font-family:…">`); cursor no meio de uma palavra = a
+  palavra, num espaço = aviso. A caixinha mostra a fonte onde está o cursor
+  (`fontNameOf(getComputedStyle().fontFamily)`). Word: `w:rFonts`.
+- Clicar na parte vazia da folha (margens, vão entre páginas) põe o cursor
+  na linha mais perto (`placeCaretNear`, `caretRangeFromPoint`); só abaixo
+  do fim do texto vai para o fim. (Antes ia sempre para o fim e rolava até
+  lá: "apertei espaço e foi para o final do arquivo".)
 - **Tamanho da letra = só o trecho selecionado** (pedido do dono em
   2026-11-28; antes valia para o texto todo). − / + e a lista viram
   `<span style="font-size:Npt">` (`applySize()` em editor.js: comando
@@ -386,11 +396,14 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
 - `sanitize.js`: tudo o que entra (colar, nuvem) vira só `p`, `h3`, `hr`,
   `ul`/`ol` > `li` (um nível), `strong`, `em`, `u`, `s`, `br` e
   `style="text-align:…"` (left/center/right/justify) nos blocos; texto
-  sempre escapado. `<span style="font-size:Npt">` (6–96 pt, px vira pt)
-  e o espaçamento do parágrafo (`line-height` 0,5–4, `margin-top/bottom`
-  0–96 pt) só com `{ editorStyles: true }` — o editor ao abrir/salvar;
-  colar e fichas do Mundo jogam isso fora (o Docs põe 11 pt e line-height
-  em tudo). O estilo da própria caixa (raiz) nunca conta. Sublinhado de link colado não conta. Entende o Google Docs
+  sempre escapado. Só com `{ editorStyles: true }` (o editor ao
+  abrir/salvar): `<span style="font-family:…;font-size:Npt">` (só fontes de
+  `FONTS`; 6–96 pt, px vira pt), o espaçamento do parágrafo (`line-height`
+  0,5–4, `margin-top/bottom` 0–96 pt), **os parágrafos vazios
+  (`<p><br></p>`, o Enter) e os espaços que ela digitou (nbsp)** — antes a
+  limpeza os apagava e parecia que "Enter e espaço não salvam". Colar e
+  fichas do Mundo continuam jogando tudo isso fora (o Docs põe fonte, 11 pt
+  e line-height em tudo). O estilo da própria caixa (raiz) nunca conta. Sublinhado de link colado não conta. Entende o Google Docs
   (`<b style="font-weight:normal">` não é negrito; formatação vem do
   `style` dos spans; `<p>` dentro de `<li>` não quebra o item); linhas "* * *", "***", "✦ ✦ ✦", "#" viram `<hr>`.
   `countWords()` conta "guarda-chuva"/"d’água" como uma palavra.

@@ -6,13 +6,31 @@
 //   <strong> negrito · <em> itálico · <u> sublinhado · <s> riscado · <br>
 //   alinhamento do parágrafo: style="text-align:left|center|right|justify"
 //   SÓ com { editorStyles: true } (o texto do próprio editor, ao abrir e
-//   ao salvar): tamanho de um trecho <span style="font-size:Npt"> e
-//   espaçamento do parágrafo style="line-height:N; margin-top:Npt;
-//   margin-bottom:Npt". No que é colado isso some, senão o texto viria preso
-//   nos 11 pt e no espaçamento do Docs.
-// Cores, fontes, links, imagens e qualquer código somem (a fonte vale para o
-// texto todo, nas configurações da história). O texto é sempre "escapado",
-// então nada colado vira HTML de verdade.
+//   ao salvar): fonte e tamanho de um trecho <span style="font-family:…;
+//   font-size:Npt"> (só as fontes de FONTS), espaçamento do parágrafo
+//   style="line-height:N; margin-top:Npt; margin-bottom:Npt", e também os
+//   parágrafos vazios (Enter) e os espaços que ela digitou. No que é colado
+//   isso tudo some, senão o texto viria preso na fonte, nos 11 pt e no
+//   espaçamento do Docs.
+// Cores, links, imagens e qualquer código somem. O texto é sempre
+// "escapado", então nada colado vira HTML de verdade.
+
+// Fontes que o editor oferece (nome → família com as de reserva).
+export const FONTS = {
+  "Lora": `"Lora", Georgia, serif`,
+  "EB Garamond": `"EB Garamond", Garamond, serif`,
+  "Cormorant Garamond": `"Cormorant Garamond", Garamond, serif`,
+  "Times New Roman": `"Times New Roman", Times, serif`,
+  "Georgia": `Georgia, serif`,
+  "Arial": `Arial, Helvetica, sans-serif`,
+  "Courier Prime": `"Courier Prime", "Courier New", monospace`,
+};
+const FONT_BY_LOWER = new Map(Object.keys(FONTS).map((f) => [f.toLowerCase(), f]));
+// Primeira família de um font-family (sem aspas) → nome de FONTS, ou null.
+export function fontNameOf(family) {
+  const first = (family || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+  return FONT_BY_LOWER.get(first.toLowerCase()) || null;
+}
 
 // Elementos que começam um bloco novo (parágrafo).
 const BLOCKS = new Set([
@@ -32,7 +50,7 @@ const ALIGNS = ["left", "center", "right", "justify"];
 const SEPARATOR = /^\s*(?:(?:[*✦•~#⁂]\s*){1,5}|[-–—]{3,})\s*$/;
 // Formatação de trecho, na ordem em que as tags se aninham.
 const FORMATS = [["bold", "strong"], ["italic", "em"], ["underline", "u"], ["strike", "s"]];
-const PLAIN = { bold: false, italic: false, underline: false, strike: false, size: null };
+const PLAIN = { bold: false, italic: false, underline: false, strike: false, size: null, font: null };
 const MIN_PT = 6, MAX_PT = 96;
 const SPACED = new Set(["P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6"]);
 
@@ -42,7 +60,7 @@ const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").repla
 // <span style="font-weight:700; font-style:italic; text-decoration:underline">
 // e embrulha tudo num <b style="font-weight:normal">, que NÃO é negrito.
 function formatOf(el, format, editorStyles) {
-  let { bold, italic, underline, strike, size } = format;
+  let { bold, italic, underline, strike, size, font } = format;
   const tag = el.tagName;
   if (tag === "B" || tag === "STRONG") bold = true;
   if (tag === "I" || tag === "EM" || tag === "CITE") italic = true;
@@ -65,7 +83,13 @@ function formatOf(el, format, editorStyles) {
     const pt = Number(fontSize[1]) * (fontSize[2].toLowerCase() === "px" ? 0.75 : 1);
     if (pt >= MIN_PT && pt <= MAX_PT) size = Math.round(pt * 2) / 2;
   }
-  return { bold, italic, underline, strike, size };
+  // fonte (só as do editor): style font-family ou <font face>
+  if (editorStyles) {
+    const family = style.match(/font-family\s*:\s*([^;]+)/i)?.[1] || (tag === "FONT" && el.getAttribute("face"));
+    const name = family && fontNameOf(family.replace(/&quot;/g, '"'));
+    if (name) font = name;
+  }
+  return { bold, italic, underline, strike, size, font };
 }
 
 // Espaçamento do parágrafo: entre linhas (0,5–4) e antes/depois (0–96 pt).
@@ -93,6 +117,9 @@ function alignOf(el) {
   return ALIGNS.includes(value) ? value : null;
 }
 
+const hasBlockInside = (node) => [...node.querySelectorAll("*")].some((el) =>
+  BLOCKS.has(el.tagName) || HEADINGS.has(el.tagName) || el.tagName === "UL" || el.tagName === "OL" || el.tagName === "HR");
+
 // Monta a lista de blocos:
 // { type: "p" | "h3" | "li" | "hr", align, list: "ul" | "ol", parts: [{ text, bold, … } | { br: true }] }
 function collect(rootNode, editorStyles = false) {
@@ -110,7 +137,9 @@ function collect(rootNode, editorStyles = false) {
 
   function walk(node, ctx) {
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = node.nodeValue.replace(/[\s ]+/g, " ");
+      // (no editor, os espaços "duros" que o navegador usa para os espaços
+      // que ela digitou ficam; fora dele, todo espaço vira um só)
+      const text = node.nodeValue.replace(editorStyles ? /[ \t\n\r\f]+/g : /[\s]+/g, " ");
       if (!text) return;
       if (!current) {
         if (!text.trim()) return; // espaços soltos entre blocos
@@ -170,7 +199,10 @@ function collect(rootNode, editorStyles = false) {
     }
     if (BLOCKS.has(tag)) {
       end();
-      children(node, { format, inBlock: true, align, spacing: spacing || ctx.spacing, list: null, li: false });
+      const c = { format, inBlock: true, align, spacing: spacing || ctx.spacing, list: null, li: false };
+      // no editor, um parágrafo vazio (Enter) também conta
+      if (editorStyles && (tag === "P" || tag === "DIV") && !hasBlockInside(node)) start("p", c);
+      children(node, c);
       end();
       return;
     }
@@ -182,19 +214,26 @@ function collect(rootNode, editorStyles = false) {
 }
 
 // Junta pedaços vizinhos com a mesma formatação e escreve o HTML do bloco.
-function inlineHtml(parts) {
-  // tira quebras e espaços no começo e no fim do bloco
+function inlineHtml(parts, keep = false) {
   const items = parts.map((p) => ({ ...p }));
-  while (items.length && (items[0].br || !items[0].text.trim())) items.shift();
-  if (items.length) items[0].text = items[0].text.replace(/^ +/, "");
-  while (items.length && (items.at(-1).br || !items.at(-1).text.trim())) items.pop();
-  if (items.length) items.at(-1).text = items.at(-1).text.replace(/ +$/, "");
+  if (keep) {
+    // no editor: só os espaços comuns das pontas saem (o navegador não os
+    // mostra); quebras de linha e os espaços que ela digitou ficam
+    if (items[0] && !items[0].br) items[0].text = items[0].text.replace(/^ +/, "");
+    if (items.at(-1) && !items.at(-1).br) items.at(-1).text = items.at(-1).text.replace(/ +$/, "");
+  } else {
+    // tira quebras e espaços no começo e no fim do bloco
+    while (items.length && (items[0].br || !items[0].text.trim())) items.shift();
+    if (items.length) items[0].text = items[0].text.replace(/^ +/, "");
+    while (items.length && (items.at(-1).br || !items.at(-1).text.trim())) items.pop();
+    if (items.length) items.at(-1).text = items.at(-1).text.replace(/ +$/, "");
+  }
 
   let html = "";
   let open = { ...PLAIN };
   const close = () => {
     for (const [key, tag] of [...FORMATS].reverse()) if (open[key]) html += `</${tag}>`;
-    if (open.size) html += "</span>";
+    if (open.size || open.font) html += "</span>";
     open = { ...PLAIN };
   };
   for (const item of items) {
@@ -205,10 +244,14 @@ function inlineHtml(parts) {
     }
     // espaço sozinho não muda a formatação (evita <em> </em>)
     const want = item.text.trim() ? item : open;
-    if ((want.size || null) !== open.size || FORMATS.some(([key]) => Boolean(want[key]) !== open[key])) {
+    if ((want.size || null) !== open.size || (want.font || null) !== open.font || FORMATS.some(([key]) => Boolean(want[key]) !== open[key])) {
       close();
-      if (want.size) html += `<span style="font-size:${want.size}pt">`;
+      if (want.size || want.font) {
+        const st = [want.font && `font-family:${FONTS[want.font].replace(/"/g, "'")}`, want.size && `font-size:${want.size}pt`];
+        html += `<span style="${st.filter(Boolean).join(";")}">`;
+      }
       open.size = want.size || null;
+      open.font = want.font || null;
       for (const [key, tag] of FORMATS) {
         if (want[key]) html += `<${tag}>`;
         open[key] = Boolean(want[key]);
@@ -220,7 +263,7 @@ function inlineHtml(parts) {
   return html;
 }
 
-function blocksToHtml(blocks) {
+function blocksToHtml(blocks, keep = false) {
   let html = "";
   let openList = null;
   const closeList = () => {
@@ -236,8 +279,11 @@ function blocksToHtml(blocks) {
       addHr();
       continue;
     }
-    const inner = inlineHtml(block.parts);
-    if (!inner || inner === "<br>") continue; // bloco vazio
+    let inner = inlineHtml(block.parts, keep);
+    if (!inner || inner === "<br>") {
+      if (!keep) continue; // bloco vazio
+      inner = "<br>";      // no editor, o Enter (parágrafo vazio) fica
+    }
     if (block.type === "p" && SEPARATOR.test(inner.replace(/<[^>]+>/g, ""))) {
       addHr();
       continue;
@@ -269,13 +315,13 @@ function blocksToHtml(blocks) {
 export function sanitizeHtml(dirty, { editorStyles = false } = {}) {
   if (!dirty) return "";
   const doc = new DOMParser().parseFromString(dirty, "text/html");
-  return blocksToHtml(collect(doc.body, editorStyles));
+  return blocksToHtml(collect(doc.body, editorStyles), editorStyles);
 }
 
 // Um elemento da página (ex.: o próprio editor) → HTML limpo.
 // (A fonte e o tamanho padrão ficam em variáveis CSS, que não contam.)
 export function sanitizeElement(el, { editorStyles = false } = {}) {
-  return blocksToHtml(collect(el, editorStyles));
+  return blocksToHtml(collect(el, editorStyles), editorStyles);
 }
 
 // Texto puro (colado sem formatação): cada linha vira um parágrafo.
