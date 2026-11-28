@@ -332,11 +332,20 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
   ≥ 1260px; pula direto, sem rolagem suave); rodapé "Página X de Y ·
   palavras · na história · hoje". `contenteditable` + `execCommand`.
   Modo foco (Esc sai). Anterior/próximo capítulo depois da última página.
-- **Fonte, tamanho, espaçamento e estilo de parágrafo valem para o texto
-  todo** (escolha do dono) e ficam na história: `story.layout`
+- **Fonte, espaçamento e estilo de parágrafo valem para o texto todo**
+  (escolha do dono) e ficam na história: `story.layout`
   (`db.storyLayout()`, padrão `STORY_LAYOUT` = Lora 12 pt, 1,5, "livro").
   Aplicados como variáveis CSS no `.ed-texto`. Fontes em `FONTS`
   (editor.js; EB Garamond e Courier Prime no link do Google Fonts).
+- **Tamanho da letra = só o trecho selecionado** (pedido do dono em
+  2026-11-28; antes valia para o texto todo). − / + e a lista viram
+  `<span style="font-size:Npt">` (`applySize()` em editor.js: comando
+  `fontSize` "7" com `styleWithCSS` e depois `fixSizes()` troca o tamanho
+  provisório "xxx-large" pelo de verdade — desfazer funciona). Cursor no
+  meio de uma palavra = a palavra (`selectWordAtCursor`); num espaço =
+  aviso. A caixinha mostra o tamanho onde está o cursor (`showSize`, pelo
+  tamanho calculado). `layout.size` virou só o tamanho padrão de quem não
+  tem tamanho próprio. Exportado no Word como `w:sz` (meios pontos).
 - Páginas (`paginate()`, só ≥ 900px; no celular folha contínua): A4 =
   1123px + 16px de vão, margens de 96px. Um bloco que atravessaria o pé
   da página vai inteiro para a próxima com `padding-top` por regras
@@ -367,7 +376,10 @@ estiver pronto** — trabalhar sempre na branch `escritorio`.
 - `sanitize.js`: tudo o que entra (colar, nuvem) vira só `p`, `h3`, `hr`,
   `ul`/`ol` > `li` (um nível), `strong`, `em`, `u`, `s`, `br` e
   `style="text-align:…"` (left/center/right/justify) nos blocos; texto
-  sempre escapado. Sublinhado de link colado não conta. Entende o Google Docs
+  sempre escapado. `<span style="font-size:Npt">` (6–96 pt, px vira pt)
+  só com `{ sizes: true }` — o editor ao abrir/salvar; colar e fichas do
+  Mundo jogam o tamanho fora (o Docs põe 11 pt em tudo). O estilo da
+  própria caixa (raiz) nunca conta. Sublinhado de link colado não conta. Entende o Google Docs
   (`<b style="font-weight:normal">` não é negrito; formatação vem do
   `style` dos spans; `<p>` dentro de `<li>` não quebra o item); linhas "* * *", "***", "✦ ✦ ✦", "#" viram `<hr>`.
   `countWords()` conta "guarda-chuva"/"d’água" como uma palavra.

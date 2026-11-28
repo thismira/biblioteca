@@ -88,8 +88,10 @@ function runs(node, format = {}) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.nodeValue.replace(/\s+/g, " ");
       if (!text) continue;
-      // (a ordem importa para o Word: b, i, strike, u)
-      const rPr = [format.b && "<w:b/>", format.i && "<w:i/>", format.s && "<w:strike/>", format.u && `<w:u w:val="single"/>`].filter(Boolean).join("");
+      // (a ordem importa para o Word: b, i, strike, sz, szCs, u)
+      const half = format.pt && Math.round(format.pt * 2); // o Word conta em meios pontos
+      const rPr = [format.b && "<w:b/>", format.i && "<w:i/>", format.s && "<w:strike/>",
+        half && `<w:sz w:val="${half}"/><w:szCs w:val="${half}"/>`, format.u && `<w:u w:val="single"/>`].filter(Boolean).join("");
       out += `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}<w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
     } else if (child.nodeType === Node.ELEMENT_NODE) {
       const tag = child.tagName;
@@ -102,6 +104,8 @@ function runs(node, format = {}) {
         i: format.i || tag === "EM" || tag === "I",
         u: format.u || tag === "U",
         s: format.s || tag === "S",
+        // tamanho de um trecho: <span style="font-size:Npt"> (sanitize.js)
+        pt: Number(child.style?.fontSize?.match(/^([\d.]+)pt$/)?.[1]) || format.pt,
       });
     }
   }

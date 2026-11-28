@@ -5,9 +5,12 @@
 //   <ul>/<ol> com <li> (listas, um nível só)
 //   <strong> negrito · <em> itálico · <u> sublinhado · <s> riscado · <br>
 //   alinhamento do parágrafo: style="text-align:left|center|right|justify"
-// Cores, fontes, tamanhos, links, imagens e qualquer código somem (fonte e
-// tamanho valem para o texto todo, nas configurações da história). O texto
-// é sempre "escapado", então nada colado vira HTML de verdade.
+//   tamanho de um trecho: <span style="font-size:Npt"> — SÓ com
+//   { sizes: true } (o texto do próprio editor, ao abrir e ao salvar). No
+//   que é colado o tamanho some, senão o texto viria preso nos 11 pt do Docs.
+// Cores, fontes, links, imagens e qualquer código somem (a fonte vale para o
+// texto todo, nas configurações da história). O texto é sempre "escapado",
+// então nada colado vira HTML de verdade.
 
 // Elementos que começam um bloco novo (parágrafo).
 const BLOCKS = new Set([
@@ -27,15 +30,16 @@ const ALIGNS = ["left", "center", "right", "justify"];
 const SEPARATOR = /^\s*(?:(?:[*✦•~#⁂]\s*){1,5}|[-–—]{3,})\s*$/;
 // Formatação de trecho, na ordem em que as tags se aninham.
 const FORMATS = [["bold", "strong"], ["italic", "em"], ["underline", "u"], ["strike", "s"]];
-const PLAIN = { bold: false, italic: false, underline: false, strike: false };
+const PLAIN = { bold: false, italic: false, underline: false, strike: false, size: null };
+const MIN_PT = 6, MAX_PT = 96;
 
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Formatação pelo nome da tag e pelo estilo. O Google Docs usa
 // <span style="font-weight:700; font-style:italic; text-decoration:underline">
 // e embrulha tudo num <b style="font-weight:normal">, que NÃO é negrito.
-function formatOf(el, format) {
-  let { bold, italic, underline, strike } = format;
+function formatOf(el, format, sizes) {
+  let { bold, italic, underline, strike, size } = format;
   const tag = el.tagName;
   if (tag === "B" || tag === "STRONG") bold = true;
   if (tag === "I" || tag === "EM" || tag === "CITE") italic = true;
@@ -52,7 +56,13 @@ function formatOf(el, format) {
     underline = deco.includes("underline");
     strike = deco.includes("line-through");
   }
-  return { bold, italic, underline, strike };
+  // tamanho em pt (ou px → pt), arredondado de meio em meio ponto
+  const fontSize = sizes && style.match(/font-size\s*:\s*([\d.]+)\s*(pt|px)/i);
+  if (fontSize) {
+    const pt = Number(fontSize[1]) * (fontSize[2].toLowerCase() === "px" ? 0.75 : 1);
+    if (pt >= MIN_PT && pt <= MAX_PT) size = Math.round(pt * 2) / 2;
+  }
+  return { bold, italic, underline, strike, size };
 }
 
 function alignOf(el) {
@@ -63,7 +73,7 @@ function alignOf(el) {
 
 // Monta a lista de blocos:
 // { type: "p" | "h3" | "li" | "hr", align, list: "ul" | "ol", parts: [{ text, bold, … } | { br: true }] }
-function collect(rootNode) {
+function collect(rootNode, sizes = false) {
   const blocks = [];
   let current = null;
 
@@ -101,7 +111,8 @@ function collect(rootNode) {
       else end();
       return;
     }
-    const format = node.nodeType === Node.ELEMENT_NODE ? formatOf(node, ctx.format) : ctx.format;
+    // (a caixa em si — ex.: o editor — não conta, só o que está dentro dela)
+    const format = node.nodeType === Node.ELEMENT_NODE && node !== rootNode ? formatOf(node, ctx.format, sizes) : ctx.format;
     const align = alignOf(node) || ctx.align;
 
     if (tag === "UL" || tag === "OL") {
@@ -159,6 +170,7 @@ function inlineHtml(parts) {
   let open = { ...PLAIN };
   const close = () => {
     for (const [key, tag] of [...FORMATS].reverse()) if (open[key]) html += `</${tag}>`;
+    if (open.size) html += "</span>";
     open = { ...PLAIN };
   };
   for (const item of items) {
@@ -169,8 +181,10 @@ function inlineHtml(parts) {
     }
     // espaço sozinho não muda a formatação (evita <em> </em>)
     const want = item.text.trim() ? item : open;
-    if (FORMATS.some(([key]) => Boolean(want[key]) !== open[key])) {
+    if ((want.size || null) !== open.size || FORMATS.some(([key]) => Boolean(want[key]) !== open[key])) {
       close();
+      if (want.size) html += `<span style="font-size:${want.size}pt">`;
+      open.size = want.size || null;
       for (const [key, tag] of FORMATS) {
         if (want[key]) html += `<${tag}>`;
         open[key] = Boolean(want[key]);
@@ -222,16 +236,17 @@ function blocksToHtml(blocks) {
 }
 
 // HTML qualquer → HTML limpo da história.
-export function sanitizeHtml(dirty) {
+// { sizes: true } mantém o tamanho dos trechos (texto do próprio editor).
+export function sanitizeHtml(dirty, { sizes = false } = {}) {
   if (!dirty) return "";
   const doc = new DOMParser().parseFromString(dirty, "text/html");
-  return blocksToHtml(collect(doc.body));
+  return blocksToHtml(collect(doc.body, sizes));
 }
 
 // Um elemento da página (ex.: o próprio editor) → HTML limpo.
-// (O editor guarda fonte e tamanho em variáveis CSS, que não contam.)
-export function sanitizeElement(el) {
-  return blocksToHtml(collect(el));
+// (A fonte e o tamanho padrão ficam em variáveis CSS, que não contam.)
+export function sanitizeElement(el, { sizes = false } = {}) {
+  return blocksToHtml(collect(el, sizes));
 }
 
 // Texto puro (colado sem formatação): cada linha vira um parágrafo.

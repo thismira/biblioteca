@@ -3,9 +3,11 @@
 // cenas à esquerda.
 //
 // - Texto com `contenteditable` (sem bibliotecas) + `execCommand`.
-// - Fonte, tamanho, espaçamento e estilo dos parágrafos valem para o TEXTO
-//   TODO e ficam guardados na história (`story.layout`, db.storyLayout):
-//   todos os capítulos dela usam o mesmo visual.
+// - Fonte, espaçamento e estilo dos parágrafos valem para o TEXTO TODO e
+//   ficam guardados na história (`story.layout`, db.storyLayout): todos os
+//   capítulos dela usam o mesmo visual. O TAMANHO da letra muda só o trecho
+//   selecionado (pedido do dono): vira <span style="font-size:Npt"> no
+//   texto; `layout.size` é só o tamanho de quem não tem tamanho próprio.
 // - Páginas: a folha tem fundo de páginas A4; um parágrafo que não cabe no
 //   fim da página passa inteiro para a próxima (regras `nth-child` num
 //   <style> próprio — o texto dela nunca é alterado para isso).
@@ -89,7 +91,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
         </select>
         <span class="ed-div"></span>
         <button type="button" data-tam="-1" aria-label="Diminuir a letra" title="Diminuir a letra">−</button>
-        <select data-ctl="tamanho" class="ed-tamanho" aria-label="Tamanho da letra (texto todo)" title="Tamanho da letra (vale para a história toda)">
+        <select data-ctl="tamanho" class="ed-tamanho" aria-label="Tamanho da letra (trecho selecionado)" title="Tamanho da letra (do trecho selecionado)">
           ${SIZES.map((s) => option(s, s)).join("")}
         </select>
         <button type="button" data-tam="1" aria-label="Aumentar a letra" title="Aumentar a letra">+</button>
@@ -175,7 +177,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     text.style.setProperty("--ed-linha", l.spacing);
     text.classList.toggle("paragrafos-docs", l.paragraphs === "docs");
     $('[data-ctl="fonte"]').value = l.font;
-    $('[data-ctl="tamanho"]').value = l.size;
+    showSize();
     $('[data-ctl="espaco"]').value = String(l.spacing);
     $('[data-ctl="paragrafos"]').value = l.paragraphs;
     refreshSoon();
@@ -353,7 +355,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
 
   function fill(chapter, html) {
     base = chapter;
-    text.innerHTML = sanitizeHtml(html) || EMPTY;
+    text.innerHTML = sanitizeHtml(html, { sizes: true }) || EMPTY;
     markEmpty();
     titleInput.value = chapter.title;
     words = countWords(text.innerText);
@@ -476,7 +478,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
   // ---------- Salvar ----------
 
   function currentDraft() {
-    const html = sanitizeElement(text);
+    const html = sanitizeElement(text, { sizes: true });
     return { storyId, html, title: titleInput.value.trim() || base.title, words: countWords(text.innerText) };
   }
 
@@ -587,6 +589,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
 
   text.addEventListener("input", () => {
     if (!base) return;
+    fixSizes(); // (refazer um tamanho devolve o tamanho "provisório")
     if (!text.firstElementChild) text.innerHTML = EMPTY; // nunca fica sem parágrafo
     markEmpty();
     dirty = true;
@@ -673,6 +676,7 @@ export function createEditor(root, { onBack, onOpenChapter }) {
       root.querySelector(`[data-cmd="${cmd}"]`).setAttribute("aria-pressed", String(document.queryCommandState(cmd)));
     }
     $('[data-ctl="estilo"]').value = currentBlock()?.tagName === "H3" ? "h3" : "p";
+    showSize();
   }
   document.addEventListener("selectionchange", () => {
     if (root.hidden || !base) return;
@@ -687,16 +691,85 @@ export function createEditor(root, { onBack, onOpenChapter }) {
     const ctl = event.target.dataset.ctl;
     if (ctl === "estilo") runCommand("formatBlock", event.target.value);
     else if (ctl === "fonte") setLayout({ font: event.target.value });
-    else if (ctl === "tamanho") setLayout({ size: Number(event.target.value) });
+    else if (ctl === "tamanho") applySize(Number(event.target.value));
     else if (ctl === "espaco") setLayout({ spacing: Number(event.target.value) });
     else if (ctl === "paragrafos") setLayout({ paragraphs: event.target.value });
-    if (ctl !== "estilo") backToText();
+    if (ctl !== "estilo" && ctl !== "tamanho") backToText();
   });
 
+  // ---------- Tamanho da letra: só no trecho selecionado ----------
+  // O navegador não sabe pôr um tamanho em pt num trecho; então usamos o
+  // comando dele com o tamanho "7" (que já divide a seleção certinho entre
+  // parágrafos e tira tamanhos antigos de dentro) e trocamos esse tamanho
+  // provisório pelo de verdade. Desfazer continua funcionando.
+
+  let lastSize = null;
+
+  // Tamanho (em pt) do texto onde está o cursor.
+  function sizeAtCursor() {
+    let node = getSelection().anchorNode;
+    if (!node || !text.contains(node)) return layout().size;
+    if (node.nodeType !== Node.ELEMENT_NODE) node = node.parentElement;
+    return Math.round(parseFloat(getComputedStyle(node).fontSize) * 0.75 * 2) / 2;
+  }
+
+  // A caixinha mostra o tamanho de onde está o cursor (vazia se não for da lista).
+  function showSize() {
+    const pt = sizeAtCursor();
+    $('[data-ctl="tamanho"]').value = SIZES.includes(pt) ? String(pt) : "";
+  }
+
+  // Troca o tamanho provisório ("xxx-large" / <font size="7">) pelo de verdade.
+  function fixSizes(pt = lastSize) {
+    if (!pt) return;
+    for (const el of text.querySelectorAll('[style*="xxx-large"], font[size="7"]')) {
+      el.removeAttribute("size");
+      el.style.fontSize = `${pt}pt`;
+    }
+  }
+
+  // Cursor parado no meio de uma palavra: seleciona a palavra (como no Docs).
+  function selectWordAtCursor() {
+    const sel = getSelection();
+    const node = sel.anchorNode;
+    if (node?.nodeType !== Node.TEXT_NODE) return false;
+    const t = node.nodeValue;
+    const isLetter = (c) => c && /[\p{L}\p{N}'’-]/u.test(c);
+    let start = sel.anchorOffset, end = start;
+    while (isLetter(t[start - 1])) start--;
+    while (isLetter(t[end])) end++;
+    if (start === end) return false;
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return true;
+  }
+
+  function applySize(pt) {
+    if (text.contentEditable !== "true" || !pt) return;
+    backToText();
+    const sel = getSelection();
+    if (!sel.rangeCount || !text.contains(sel.anchorNode)) return;
+    if (sel.isCollapsed && !selectWordAtCursor()) {
+      showSize();
+      toast("Selecione o trecho para mudar o tamanho da letra.");
+      return;
+    }
+    lastSize = pt;
+    document.execCommand("styleWithCSS", false, true);
+    document.execCommand("fontSize", false, "7");
+    document.execCommand("styleWithCSS", false, false);
+    fixSizes(pt);
+    updateToolbar();
+    refreshSoon(); // as páginas mudam de tamanho
+  }
+
   function stepSize(dir) {
-    const current = layout().size;
+    const current = sizeAtCursor();
     const next = dir > 0 ? SIZES.find((s) => s > current) : [...SIZES].reverse().find((s) => s < current);
-    if (next) setLayout({ size: next });
+    if (next) applySize(next);
   }
 
   // ---------- Guardar um trecho (balão sobre a seleção) ----------
